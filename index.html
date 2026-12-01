@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>
+      PantauLangit — Pemantau Cuaca Ekstrem &amp; Rute Aman Surabaya
+    </title>
+    <meta
+      name="description"
+      content="Pemantauan cuaca ekstrem real-time dan rute perjalanan teraman di Kota Surabaya (SDG 11 &amp; SDG 13)."
+    />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <!-- Peta layar penuh -->
+    <div id="map"></div>
+
+    <!-- Banner Broadcast Darurat dari Admin -->
+    <div id="broadcastBar" class="broadcast-bar" hidden>
+      <i data-lucide="siren"></i>
+      <span id="broadcastText"></span>
+    </div>
+
+    <!-- Top bar -->
+    <header class="topbar glass">
+      <div class="brand">
+        <div class="brand-logo"><i data-lucide="cloud-lightning"></i></div>
+        <div class="brand-text">
+          <b>PantauLangit</b>
+          <small>Cuaca ekstrem &amp; rute aman · Surabaya</small>
+        </div>
+      </div>
+
+      <nav class="seg" id="roleSwitch" aria-label="Pilih peran">
+        <button data-action="role" data-role="warga">
+          <i data-lucide="users"></i><span>Warga</span>
+        </button>
+        <button data-action="role" data-role="admin">
+          <i data-lucide="shield-check"></i><span>Admin</span>
+        </button>
+        <button data-action="role" data-role="petugas">
+          <i data-lucide="hard-hat"></i><span>Petugas</span>
+        </button>
+      </nav>
+
+      <div class="top-actions">
+        <span class="chip" id="statusChip"
+          ><i class="dot"></i><span>Memuat…</span></span
+        >
+        <button class="icon-btn" data-action="help" title="Panduan penggunaan">
+          <i data-lucide="circle-help"></i>
+        </button>
+        <button
+          class="pill-btn"
+          id="dsBtn"
+          data-action="drawer"
+          title="Monitor struktur data (khusus Admin)"
+        >
+          <i data-lucide="database"></i><span>Struktur Data</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Panel kiri / Bottom Sheet HP -->
+    <aside class="panel glass" id="panel">
+      <div class="panel-head">
+        <button
+          class="icon-btn sm sheet-toggle"
+          data-action="sheet"
+          title="Perbesar / perkecil panel"
+        >
+          <i data-lucide="chevrons-up"></i>
+        </button>
+        <h2 id="panelTitle"></h2>
+        <p id="panelSub"></p>
+        <ol class="steps" id="panelSteps"></ol>
+      </div>
+      <div class="subtabs" id="panelTabs"></div>
+      <div class="panel-body" id="panelBody"></div>
+    </aside>
+
+    <!-- Tombol zoom & lokasi -->
+    <div class="fab-group">
+      <button class="icon-btn" data-action="zoomIn" title="Perbesar">
+        <i data-lucide="plus"></i>
+      </button>
+      <button class="icon-btn" data-action="zoomOut" title="Perkecil">
+        <i data-lucide="minus"></i>
+      </button>
+      <button
+        class="icon-btn"
+        data-action="recenter"
+        title="Pusatkan ke Surabaya"
+      >
+        <i data-lucide="locate-fixed"></i>
+      </button>
+    </div>
+
+    <!-- Kartu cuaca kota + peringatan dini -->
+    <section class="wcard glass" id="wcard"></section>
+
+    <!-- Lab Struktur Data -->
+    <section class="drawer glass" id="drawer">
+      <div class="drawer-head">
+        <div class="tabs" id="dsTabs"></div>
+        <button class="icon-btn sm" data-action="drawer" title="Tutup">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <div class="drawer-body" id="dsBody"></div>
+    </section>
+
+    <!-- Modal Pratinjau Foto -->
+    <div class="modal" id="photoModal">
+      <div class="modal-card" style="max-width: 460px; text-align: center">
+        <h3 id="photoModalTitle" style="margin: 0 0 10px; color: var(--teal)">
+          Bukti Foto Lapangan
+        </h3>
+        <img
+          id="photoModalImg"
+          src=""
+          alt="Foto Laporan"
+          style="
+            width: 100%;
+            max-height: 60vh;
+            object-fit: contain;
+            border-radius: 12px;
+            border: 1px solid var(--line);
+            margin-bottom: 14px;
+          "
+        />
+        <button class="btn" data-action="closePhoto">
+          <i data-lucide="x"></i>Tutup Foto
+        </button>
+      </div>
+    </div>
+
+    <!-- Panduan selamat datang -->
+    <div class="modal" id="welcome">
+      <div class="modal-card">
+        <h1>Selamat datang di PantauLangit</h1>
+        <p>
+          Aplikasi pemantau cuaca ekstrem dan penentu rute teraman di Kota
+          Surabaya. Data cuaca real-time dari Open-Meteo &amp; jalur jalan raya
+          sebenarnya.
+        </p>
+
+        <h4>Pilih peran di bagian atas layar</h4>
+        <div class="role-row">
+          <div class="ic"><i data-lucide="users"></i></div>
+          <div>
+            <b>Warga</b
+            ><span
+              >Cari rute aman mengikuti jalan raya, pantau titik bahaya
+              terverifikasi, dan kirim laporan dengan foto asli + GPS.</span
+            >
+          </div>
+        </div>
+        <div class="role-row">
+          <div class="ic"><i data-lucide="shield-check"></i></div>
+          <div>
+            <b>Admin</b
+            ><span
+              >Rekap cuaca kota, periksa foto bukti laporan warga, tentukan
+              prioritas, dan siarkan peringatan darurat.</span
+            >
+          </div>
+        </div>
+        <div class="role-row">
+          <div class="ic"><i data-lucide="hard-hat"></i></div>
+          <div>
+            <b>Petugas</b
+            ><span
+              >Ikuti urutan kunjungan terdekat, buka navigasi Maps, dan unggah
+              foto bukti penanganan selesai.</span
+            >
+          </div>
+        </div>
+
+        <h4>Cara membaca peta</h4>
+        <div class="legend big-legend">
+          <span><i style="background: var(--lv0)"></i>Aman</span>
+          <span><i style="background: var(--lv1)"></i>Waspada</span>
+          <span><i style="background: var(--lv2)"></i>Siaga</span>
+          <span><i style="background: var(--lv3)"></i>Bahaya</span>
+        </div>
+        <p style="margin: 8px 0 18px; font-size: 12.5px">
+          Angka di dalam pin adalah <b>curah hujan (mm)</b>. Klik pin atau ikon
+          kejadian untuk melihat detail.
+        </p>
+
+        <button class="btn" data-action="closeWelcome">
+          <i data-lucide="check"></i>Mulai
+        </button>
+      </div>
+    </div>
+
+    <div id="toast" class="toast"></div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="firebase-config.js"></script>
+    <script src="data-structures.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
