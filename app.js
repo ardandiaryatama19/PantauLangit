@@ -1,7 +1,8 @@
 /* =====================================================================
  * app.js — PantauLangit (Enhanced)
  * Fitur: Cuaca Real-time Open-Meteo, Routing Jalan Raya OSRM + Dijkstra,
- * Upload Foto Bukti (Warga & Petugas), GPS Lokasi Saya, Broadcast Admin.
+ * Pilihan Rute Aman vs Terpendek, Pemisahan Tugas Fisik Petugas vs Info Cuaca,
+ * Rute Petugas Langsung ke Koordinat Pelapor, GPS, & Broadcast Admin.
  * ===================================================================== */
 (() => {
   "use strict";
@@ -60,6 +61,7 @@
     ["Genteng", "Bubutan"],
     ["Genteng", "Gubeng"],
     ["Genteng", "Semampir"],
+    ["Bubutan", "Tegalsari"], // Jalur alternatif pusat kota tanpa memutar ke barat
     ["Tegalsari", "Wonokromo"],
     ["Tegalsari", "Gubeng"],
     ["Tegalsari", "Sukomanunggal"],
@@ -83,6 +85,7 @@
     ["Wiyung", "Gayungan"],
     ["Wonokromo", "Gayungan"],
     ["Wonokromo", "Wiyung"],
+    ["Gayungan", "Rungkut"], // Jalur penghubung sisi selatan-timur
   ];
 
   const LEVELS = [
@@ -100,6 +103,10 @@
     "Kabel listrik putus",
     "Lainnya",
   ];
+  // Kategori cuaca murni hanya menjadi peringatan & pengalihan rute, tidak masuk tugas lapangan petugas
+  const WEATHER_ONLY_TYPES = new Set(["Hujan lebat", "Angin kencang"]);
+  const isFieldTask = (r) => !WEATHER_ONLY_TYPES.has(r.jenis);
+
   const BOUNDS = {
     latMin: -7.42,
     latMax: -7.14,
@@ -127,6 +134,7 @@
     donePhotos: {}, // id laporan -> foto base64 saat selesai ditangani
     routeForm: { from: "Tandes", to: "Gubeng" },
     route: null,
+    selectedRoute: "safe", // 'safe' | 'fast'
     base: "Genteng",
     visit: [],
     tab: "ll",
@@ -227,20 +235,38 @@
   }
 
   /* ---------------------------------------------------------------------
-   * ROUTING JALAN RAYA ASLI VIA OSRM (Mengubah titik Graph -> Jalur Jalan)
+   * ROUTING JALAN RAYA ASLI VIA OSRM
+   * Mendukung input berupa nama kecamatan (string) maupun koordinat {lat, lng}
    * ------------------------------------------------------------------- */
-  async function fetchRoadGeometry(nodeNames) {
-    if (!nodeNames || nodeNames.length < 2) return [];
-    const coords = nodeNames
-      .map((n) => `${BY_NAME[n].lng},${BY_NAME[n].lat}`)
-      .join(";");
+  async function fetchRoadGeometry(points, simplifyWaypoints = true) {
+    if (!points || points.length < 2)
+      return { latlngs: [], realKm: null, durationMin: null };
+
+    const toCoord = (p) =>
+      typeof p === "string"
+        ? { lat: BY_NAME[p].lat, lng: BY_NAME[p].lng }
+        : { lat: p.lat, lng: p.lng };
+
+    const resolved = points.map(toCoord);
+
+    // Untuk rute warga antar-kecamatan, ambil awal, titik tengah (jika memutar), dan tujuan
+    // agar garis jalan tidak dipaksa masuk ke setiap pin koordinat kecamatan perantara
+    const waypoints =
+      simplifyWaypoints && resolved.length > 2
+        ? [
+            resolved[0],
+            resolved[Math.floor(resolved.length / 2)],
+            resolved[resolved.length - 1],
+          ]
+        : resolved;
+
+    const coords = waypoints.map((p) => `${p.lng},${p.lat}`).join(";");
     try {
       const res = await fetch(
         `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`,
       );
       const data = await res.json();
       if (data.code === "Ok" && data.routes && data.routes[0]) {
-        // GeoJSON menggunakan [lng, lat], Leaflet butuh [lat, lng]
         return {
           latlngs: data.routes[0].geometry.coordinates.map((c) => [c[1], c[0]]),
           realKm: data.routes[0].distance / 1000,
@@ -251,18 +277,23 @@
       console.warn("OSRM fallback ke garis simpul:", e);
     }
     return {
-      latlngs: nodeNames.map((n) => [BY_NAME[n].lat, BY_NAME[n].lng]),
+      latlngs: resolved.map((p) => [p.lat, p.lng]),
       realKm: null,
       durationMin: null,
     };
   }
 
   /* ---------------------------------------------------------------------
-   * CUACA REAL-TIME OPEN-METEO
+   * CUACA REAL-TIME OPEN-METEO + SINKRONISASI LAPORAN WARGA
    * ------------------------------------------------------------------- */
-  function level(w) {
-    if (w.rain >= 7.6 || w.wind >= 50) return 3;
-    if (w.rain >= 2.5 || w.wind >= 30) return 2;
+  function level(w, name = "") {
+    const reports = name ? S.lists.verified.filter((r) => r.kec === name) : [];
+    const hasUrgent = reports.some((r) => r.urgent);
+
+    // Jika ada laporan warga berstatus DARURAT, otomatis naik ke level 3 (Bahaya)
+    if (hasUrgent || w.rain >= 7.6 || w.wind >= 50) return 3;
+    // Jika ada laporan bahaya biasa terverifikasi, minimal naik ke level 2 (Siaga)
+    if (reports.length > 0 || w.rain >= 2.5 || w.wind >= 30) return 2;
     if (w.rain >= 0.1 || w.wind >= 20) return 1;
     return 0;
   }
@@ -270,9 +301,12 @@
   function penalty(name) {
     const w = S.weather[name];
     if (!w) return 0;
-    // Tambah penalti jika ada laporan kejadian terverifikasi di kecamatan tersebut
-    const activeReports = S.lists.verified.filter((r) => r.kec === name).length;
-    return w.rain * 3 + Math.max(0, w.wind - 25) * 0.15 + activeReports * 4;
+    const reports = S.lists.verified.filter((r) => r.kec === name);
+    const reportPenalty = reports.reduce(
+      (sum, r) => sum + (r.urgent ? 50 : 20),
+      0,
+    );
+    return w.rain * 3 + Math.max(0, w.wind - 25) * 0.15 + reportPenalty;
   }
   const wKm = (e) => e.km;
   const wSafe = (e, a, b) => e.km + (penalty(a) + penalty(b)) / 2;
@@ -329,14 +363,21 @@
     applyWeather();
   }
 
-  function applyWeather() {
+  function refreshLevelsOnly() {
+    if (!Object.keys(S.weather).length) return;
     ALL.forEach((k) => {
       const w = S.weather[k.nama];
-      w.level = level(w);
-      DS.tree.find(k.nama).data = { ...w };
+      if (!w) return;
+      w.level = level(w, k.nama);
+      const node = DS.tree.find(k.nama);
+      if (node) node.data = { ...w };
     });
     syncWarnings();
     runRekap(true);
+  }
+
+  function applyWeather() {
+    refreshLevelsOnly();
     S.route = null;
     layers.route && layers.route.clearLayers();
     renderAll();
@@ -345,12 +386,18 @@
   function syncWarnings() {
     ALL.forEach((k) => {
       const w = S.weather[k.nama];
+      if (!w) return;
       const node = DS.warnings.find(k.nama);
-      const data = { ...w, wilayah: k.wilayah };
+      const activeCnt = S.lists.verified.filter((r) => r.kec === k.nama).length;
+      const data = { ...w, wilayah: k.wilayah, activeCnt };
       if (w.level >= WARN_LEVEL) {
         if (!node) {
           DS.warnings.append(k.nama, data);
-          log("LinkedList", "append", `${k.nama} (hujan ${fmt(w.rain)} mm)`);
+          log(
+            "LinkedList",
+            "append",
+            `${k.nama} (hujan ${fmt(w.rain)} mm, laporan=${activeCnt})`,
+          );
         } else DS.warnings.update(k.nama, data);
       } else if (node) {
         DS.warnings.remove(k.nama);
@@ -411,7 +458,7 @@
       maxBounds: [
         [-7.65, 112.4],
         [-6.95, 113.05],
-      ], // Lega agar Surabaya Selatan bisa digeser ke atas panel HP
+      ],
     });
 
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -471,6 +518,7 @@
       const w = S.weather[k.nama];
       if (!w) return;
       const c = LEVELS[w.level].color;
+      const activeCnt = S.lists.verified.filter((r) => r.kec === k.nama).length;
       L.circle([k.lat, k.lng], {
         radius: 1700,
         color: c,
@@ -486,11 +534,12 @@
           iconSize: [34, 34],
           iconAnchor: [17, 36],
           popupAnchor: [0, -34],
-          html: `<div class="pin" style="--c:${c};--t:${LEVELS[w.level].text}"><span>${fmt(w.rain)}</span></div>`,
+          html: `<div class="pin" style="--c:${c};--t:${LEVELS[w.level].text}"><span>${activeCnt ? "!" : fmt(w.rain)}</span></div>`,
         }),
       }).addTo(layers.weather);
       m.bindPopup(`<b style="font-size:13px">${esc(k.nama)}</b><br><span style="color:var(--mut)">${esc(k.wilayah)}</span><br>
-      Suhu: <b>${fmt(w.temp)}°C</b><br>Hujan: <b>${fmt(w.rain)} mm</b><br>Angin: <b>${fmt(w.wind, 0)} km/j</b><br>
+      Suhu: <b>${fmt(w.temp)}°C</b><br>Hujan (API): <b>${fmt(w.rain)} mm</b><br>Angin: <b>${fmt(w.wind, 0)} km/j</b><br>
+      Laporan Warga Aktif: <b>${activeCnt}</b><br>
       Status: <b style="color:${c}">${LEVELS[w.level].label}</b>`);
     });
   }
@@ -512,7 +561,6 @@
   async function renderReportLayer() {
     layers.reports.clearLayers();
     if (S.role === "warga") {
-      // Warga bisa melihat titik kejadian berbahaya yang SUDAH diverifikasi admin
       S.lists.verified.forEach((r) => {
         L.marker([r.lat, r.lng], { icon: reportIcon("!", "#B3261E") })
           .bindPopup(reportPopup(r))
@@ -534,9 +582,23 @@
           .addTo(layers.reports);
       });
       if (S.visit.length) {
-        const nodeSeq = [S.base];
-        S.visit.forEach((v) => v.path.slice(1).forEach((n) => nodeSeq.push(n)));
-        const road = await fetchRoadGeometry(nodeSeq);
+        // Susun waypoints dari Pos Awal -> kecamatan perantara -> koordinat titik asli pelapor
+        const waypoints = [
+          { lat: BY_NAME[S.base].lat, lng: BY_NAME[S.base].lng },
+        ];
+        S.visit.forEach((v) => {
+          // Masukkan kecamatan perantara sebelum kecamatan tujuan (jika ada)
+          v.path.slice(1, -1).forEach((kecName) => {
+            waypoints.push({
+              lat: BY_NAME[kecName].lat,
+              lng: BY_NAME[kecName].lng,
+            });
+          });
+          // Titik tujuan akhir segmen ini langsung ke koordinat asli pelapor
+          waypoints.push({ lat: v.report.lat, lng: v.report.lng });
+        });
+
+        const road = await fetchRoadGeometry(waypoints, false);
         L.polyline(road.latlngs, {
           color: "#0B5C5E",
           weight: 4,
@@ -551,15 +613,16 @@
   }
 
   function computeVisit() {
-    const rem = [...S.lists.verified];
+    // Petugas hanya mendatangi laporan fisik (pohon tumbang, banjir/genangan, kabel putus, dll.)
+    const rem = S.lists.verified.filter(isFieldTask);
     let cur = S.base;
+    let curCoord = { lat: BY_NAME[S.base].lat, lng: BY_NAME[S.base].lng };
     const out = [];
     while (rem.length) {
       const res = DS.graph.dijkstra(cur, wSafe);
       let bi = 0,
         bd = Infinity;
       rem.forEach((r, i) => {
-        // Prioritaskan laporan DARURAT dengan mengurangi bobot jaraknya
         const d = res.dist.get(r.kec) - (r.urgent ? 10 : 0);
         if (d < bd) {
           bd = d;
@@ -568,12 +631,16 @@
       });
       const r = rem.splice(bi, 1)[0];
       const path = DS.graph.pathTo(res, r.kec);
+      // Hitung jarak dari posisi terakhir ke titik koordinat asli laporan
+      const directKm = +(
+        haversine(curCoord, { lat: r.lat, lng: r.lng }) * 1.3
+      ).toFixed(2);
       out.push({
         report: r,
         path,
         from: cur,
         cost: res.dist.get(r.kec),
-        km: pathStats(path).km,
+        km: Math.max(pathStats(path).km, directKm),
       });
       S.lastDijkstra = {
         mode: "Petugas (jarak + cuaca)",
@@ -584,12 +651,13 @@
         cost: res.dist.get(r.kec),
       };
       cur = r.kec;
+      curCoord = { lat: r.lat, lng: r.lng };
     }
     S.visit = out;
   }
 
   /* ---------------------------------------------------------------------
-   * WARGA: Cari Rute Aman Mengikuti Jalan Raya (Graph + Dijkstra + OSRM)
+   * WARGA: Cari Rute Aman & Rute Terpendek (Graph + Dijkstra + OSRM)
    * ------------------------------------------------------------------- */
   async function findRoute() {
     const { from, to } = S.routeForm;
@@ -607,8 +675,8 @@
 
     // Ambil geometri jalur jalan raya dari OSRM
     const [safeRoad, fastRoad] = await Promise.all([
-      fetchRoadGeometry(safe),
-      same ? Promise.resolve(null) : fetchRoadGeometry(fast),
+      fetchRoadGeometry(safe, true),
+      same ? Promise.resolve(null) : fetchRoadGeometry(fast, true),
     ]);
 
     const sStat = pathStats(safe);
@@ -624,11 +692,18 @@
       same,
       sStat,
       fStat,
+      safeLatlngs: safeRoad.latlngs,
+      fastLatlngs: fastRoad ? fastRoad.latlngs : null,
       etaMin: safeRoad.durationMin || Math.round(sStat.km * 2.5),
+      fastEtaMin:
+        fastRoad && fastRoad.durationMin
+          ? fastRoad.durationMin
+          : Math.round(fStat.km * 2.5),
       cost: rs.dist.get(to),
       iter: rs.extracted,
       relaxed: rs.relaxed,
     };
+    S.selectedRoute = "safe";
     S.lastDijkstra = {
       mode: "Rute Aman (jarak + cuaca)",
       src: from,
@@ -639,40 +714,56 @@
     };
     log("Graph", "dijkstra+OSRM", `${from} → ${to}: ${safe.join(" → ")}`);
 
+    drawRouteOnMap();
+    renderPanel();
+    renderDrawer();
+    icons();
+  }
+
+  function drawRouteOnMap() {
+    const r = S.route;
+    if (!r) return;
     layers.route.clearLayers();
     const ll = (n) => [BY_NAME[n].lat, BY_NAME[n].lng];
-    if (!same && fastRoad) {
-      L.polyline(fastRoad.latlngs, {
-        color: "#7A5E86",
+    const isFast = S.selectedRoute === "fast";
+    const activeCoords =
+      isFast && r.fastLatlngs ? r.fastLatlngs : r.safeLatlngs;
+    const altCoords = isFast ? r.safeLatlngs : r.fastLatlngs;
+
+    // Gambar rute alternatif (putus-putus) di lapisan bawah jika berbeda
+    if (!r.same && altCoords) {
+      L.polyline(altCoords, {
+        color: isFast ? "#0B5C5E" : "#7A5E86",
         weight: 4,
         dashArray: "6 8",
-        opacity: 0.85,
+        opacity: 0.7,
       }).addTo(layers.route);
     }
-    L.polyline(safeRoad.latlngs, {
+
+    // Gambar rute yang sedang dipilih pengguna (tebal & solid)
+    const mainColor = isFast ? "#7A5E86" : "#0B5C5E";
+    L.polyline(activeCoords, {
       color: "#ffffff",
       weight: 9,
       opacity: 0.95,
     }).addTo(layers.route);
-    L.polyline(safeRoad.latlngs, {
-      color: "#0B5C5E",
+    L.polyline(activeCoords, {
+      color: mainColor,
       weight: 5,
       opacity: 1,
     }).addTo(layers.route);
-    [from, to].forEach((n, i) =>
+
+    [r.from, r.to].forEach((n, i) =>
       L.marker(ll(n), { icon: reportIcon(i ? "B" : "A", "#7A5E86") }).addTo(
         layers.route,
       ),
     );
 
-    const bounds = L.latLngBounds(safeRoad.latlngs);
+    const bounds = L.latLngBounds(activeCoords);
     map.fitBounds(bounds, {
       paddingTopLeft: [window.innerWidth > 900 ? 430 : 20, 90],
       paddingBottomRight: [30, window.innerWidth > 900 ? 30 : 260],
     });
-    renderPanel();
-    renderDrawer();
-    icons();
   }
 
   /* ---------------------------------------------------------------------
@@ -757,13 +848,18 @@
       "push",
       `${action === "verify" ? "VERIFIKASI" : "TOLAK"} ${r.id}`,
     );
+    refreshLevelsOnly();
     save();
     renderAll();
-    toast(
-      action === "verify"
-        ? "Laporan diverifikasi & diteruskan ke petugas"
-        : "Laporan ditolak",
-    );
+    if (action === "verify") {
+      toast(
+        isFieldTask(r)
+          ? "Laporan diverifikasi & diteruskan ke petugas lapangan"
+          : "Peringatan cuaca diverifikasi & ditampilkan di peta warga",
+      );
+    } else {
+      toast("Laporan ditolak");
+    }
   }
 
   function undo() {
@@ -775,6 +871,7 @@
     });
     DS.reports.restoreFront(rec.report);
     log("Stack", "pop", `Undo ${rec.action} ${id}`);
+    refreshLevelsOnly();
     save();
     renderAll();
     toast("Aksi terakhir dibatalkan");
@@ -789,16 +886,28 @@
     S.lists.verified = S.lists.verified.filter((x) => x.id !== id);
     S.lists.done.push(r);
     log("Petugas", "selesai", `${r.jenis} @ ${r.kec}`);
+    refreshLevelsOnly();
     save();
     renderAll();
     toast("Laporan ditandai selesai ditangani");
   }
 
+  function dismissWeatherAlert(id) {
+    const r = S.lists.verified.find((x) => x.id === id);
+    if (!r) return;
+    S.lists.verified = S.lists.verified.filter((x) => x.id !== id);
+    log("Admin", "arsip-cuaca", `${r.jenis} @ ${r.kec}`);
+    refreshLevelsOnly();
+    save();
+    renderAll();
+    toast("Peringatan cuaca dicabut / dinyatakan reda");
+  }
+
   function seedSamples() {
     const samples = [
-      ["Hujan lebat", "Genangan setinggi betis di depan pasar"],
+      ["Hujan lebat", "Hujan deras disertai jarak pandang terbatas"],
       ["Pohon tumbang", "Pohon angsana tumbang menutup satu lajur jalan"],
-      ["Angin kencang", "Baliho miring membahayakan pengendara motor"],
+      ["Angin kencang", "Angin kencang, pengendara motor harap waspada"],
       [
         "Banjir / genangan",
         "Underpass tergenang ±30 cm, motor harap putar balik",
@@ -846,6 +955,7 @@
     S.lists.done = d.done || [];
     S.lists.rejected = d.rejected || [];
     S.broadcast = d.broadcast || "";
+    refreshLevelsOnly();
   }
   function save() {
     storage && storage.save(snapshot());
@@ -897,7 +1007,7 @@
               .map(
                 (n) => `
         <div class="warn-item" style="--c:${LEVELS[n.data.level].color}" data-action="fly" data-lat="${BY_NAME[n.key].lat}" data-lng="${BY_NAME[n.key].lng}">
-          <div><b>${esc(n.key)}</b><small>${fmt(n.data.rain)} mm · ${fmt(n.data.wind, 0)} km/j</small></div>
+          <div><b>${esc(n.key)}</b><small>${fmt(n.data.rain)} mm · ${fmt(n.data.wind, 0)} km/j${n.data.activeCnt ? ` · ${n.data.activeCnt} laporan` : ""}</small></div>
           <span class="lv">${LEVELS[n.data.level].label}</span>
         </div>`,
               )
@@ -920,16 +1030,28 @@
   function routeResultHTML() {
     const r = S.route;
     if (!r) return "";
+    const isFast = S.selectedRoute === "fast";
+    const activePath = isFast ? r.fast : r.safe;
     const line = (p) =>
       `<div class="route-line">${p.map((n, i) => `${i ? '<span class="ar">›</span>' : ""}<span class="n ${S.weather[n].level >= WARN_LEVEL ? "hot" : ""}">${esc(n)}</span>`).join("")}</div>`;
     return `<div class="card">
-    <h3><i data-lucide="shield-check"></i>Hasil Rute Aman<span class="tag">~${r.etaMin} mnt</span></h3>
-    ${line(r.safe)}
+    <h3><i data-lucide="shield-check"></i>Pilih Jalur Perjalanan<span class="tag">~${isFast ? r.fastEtaMin : r.etaMin} mnt</span></h3>
+    ${line(activePath)}
     <div class="cmp">
-      <div class="safe"><b>● Rute Aman</b>${fmt(r.sStat.km)} km<br>Hujan Σ ${fmt(r.sStat.rain)} mm<br>Status: ${LEVELS[r.sStat.lv].label}</div>
-      <div class="fast"><b>┄ Rute Terpendek</b>${fmt(r.fStat.km)} km<br>Hujan Σ ${fmt(r.fStat.rain)} mm<br>Status: ${LEVELS[r.fStat.lv].label}</div>
+      <div class="safe" data-action="selectRoute" data-mode="safe" style="cursor:pointer;${!isFast ? "background:#eef8f8;border:2px solid var(--teal)" : "opacity:0.72"}">
+        <b>${!isFast ? "✔ " : "● "}Rute Aman</b>${fmt(r.sStat.km)} km<br>Hujan Σ ${fmt(r.sStat.rain)} mm<br>Status: ${LEVELS[r.sStat.lv].label}
+      </div>
+      <div class="fast" data-action="selectRoute" data-mode="fast" style="cursor:pointer;${isFast ? "background:#f5f0f7;border:2px solid var(--purple)" : "opacity:0.72"}">
+        <b>${isFast ? "✔ " : "┄ "}Rute Terpendek</b>${fmt(r.fStat.km)} km<br>Hujan Σ ${fmt(r.fStat.rain)} mm<br>Status: ${LEVELS[r.fStat.lv].label}
+      </div>
     </div>
-    <div class="alert-note good">Jalur telah disesuaikan mengikuti jalan raya sebenarnya (OSRM) dan menghindari titik bahaya terverifikasi.</div>
+    <div class="alert-note ${isFast && !r.same ? "warn" : "good"}">${
+      isFast && !r.same
+        ? "Peringatan: Anda memilih Rute Terpendek yang melintasi zona hujan ekstrem / titik bahaya."
+        : r.same
+          ? "Jalur langsung dalam kondisi aman dan mengikuti jalan raya sebenarnya (OSRM)."
+          : "Rute Aman dipilih: jalur dialihkan memutar untuk menghindari titik bahaya terverifikasi."
+    }</div>
   </div>`;
   }
 
@@ -985,7 +1107,16 @@
               .map(
                 (r) => `
         <div class="rcard" style="margin-bottom:8px">
-          <div class="top"><b>${esc(r.jenis)}</b>${r.urgent ? '<span class="badge" style="background:#B3261E;margin-left:auto">DARURAT</span>' : `<span class="tag" style="margin-left:auto">${esc(r.kec)}</span>`}</div>
+          <div class="top">
+            <b>${esc(r.jenis)}</b>
+            ${
+              r.urgent
+                ? '<span class="badge" style="background:#B3261E;margin-left:auto">DARURAT</span>'
+                : !isFieldTask(r)
+                  ? '<span class="tag" style="margin-left:auto">INFO CUACA</span>'
+                  : `<span class="tag" style="margin-left:auto">${esc(r.kec)}</span>`
+            }
+          </div>
           <p>${esc(r.ket)}</p>
           ${r.foto ? `<img src="${r.foto}" class="photo-preview" data-action="viewPhoto" data-src="${r.foto}" />` : ""}
           <div class="btn-row" style="margin-top:8px">
@@ -1020,6 +1151,7 @@
     const arr = DS.reports.toArray();
     const front = arr[0];
     const hist = DS.history.toArray().reverse();
+    const activeWeatherAlerts = S.lists.verified.filter((r) => !isFieldTask(r));
     const rep = (r) =>
       `<div class="meta">${esc(r.kec)} · ${r.lat.toFixed(5)}, ${r.lng.toFixed(5)} · ${clock(r.waktu)}</div>`;
     return `
@@ -1030,7 +1162,7 @@
         front
           ? `
         <div class="rcard front">
-          <div class="top"><span class="num">1</span><b>${esc(front.jenis)}</b><span class="tag" style="margin-left:auto">FRONT</span></div>
+          <div class="top"><span class="num">1</span><b>${esc(front.jenis)}</b><span class="tag" style="margin-left:auto">${isFieldTask(front) ? "TUGAS PETUGAS" : "INFO CUACA"}</span></div>
           <p>${esc(front.ket)}</p>${rep(front)}
           ${front.foto ? `<img src="${front.foto}" class="photo-preview" data-action="viewPhoto" data-src="${front.foto}" />` : '<div class="muted" style="font-size:11px;margin-top:4px">(Tanpa lampiran foto)</div>'}
           <div class="btn-row" style="margin-top:10px">
@@ -1050,6 +1182,24 @@
       }
       <button class="btn ghost sm" style="margin-top:10px;width:100%" data-action="seed"><i data-lucide="flask-conical"></i>Tambah 4 laporan contoh (demo)</button>
     </div>
+
+    ${
+      activeWeatherAlerts.length
+        ? `<div class="card">
+      <h3><i data-lucide="cloud-rain"></i>Peringatan Cuaca Warga Aktif<span class="tag">${activeWeatherAlerts.length}</span></h3>
+      <p class="hint">Laporan cuaca (Hujan lebat / Angin kencang) tidak dikirim ke Petugas, dan dapat dicabut di sini jika kondisi sudah reda.</p>
+      ${activeWeatherAlerts
+        .map(
+          (r) => `
+        <div class="mini">
+          <span class="grow"><b>${esc(r.jenis)}</b> — ${esc(r.kec)}</span>
+          <button data-action="dismissWeather" data-id="${r.id}" style="color:var(--lv3)">Cabut</button>
+        </div>`,
+        )
+        .join("")}
+    </div>`
+        : ""
+    }
 
     <div class="card">
       <h3><i data-lucide="radio"></i>Siaran Peringatan Darurat<span class="tag">Broadcast</span></h3>
@@ -1111,7 +1261,7 @@
       <label class="f">Pos awal petugas</label>
       <select class="sel" id="p-base">${kecOptions(S.base)}</select>
       <div class="kpi-grid" style="margin:10px 0 0">
-        <div class="kpi"><small>Tugas aktif</small><b>${S.lists.verified.length}</b></div>
+        <div class="kpi"><small>Tugas lapangan</small><b>${v.length}</b></div>
         <div class="kpi"><small>Estimasi jarak</small><b>${fmt(totalKm)}<i>km</i></b></div>
       </div>
     </div>
@@ -1140,7 +1290,7 @@
         </div>`,
               )
               .join("")
-          : '<div class="muted">Belum ada tugas. Menunggu verifikasi dari Admin.</div>'
+          : '<div class="muted">Belum ada tugas lapangan. (Laporan cuaca murni seperti hujan lebat otomatis menjadi info peringatan warga).</div>'
       }
     </div>
   </div>
@@ -1193,11 +1343,11 @@
     ],
     admin: [
       "Periksa foto laporan warga lalu klik Verifikasi / Darurat.",
-      "Siarkan peringatan darurat jika kondisi membahayakan.",
+      "Laporan fisik diteruskan ke Petugas; info cuaca tampil ke Warga.",
       "Gunakan Undo di tab Riwayat jika salah verifikasi.",
     ],
     petugas: [
-      "Datangi lokasi sesuai urutan prioritas.",
+      "Datangi lokasi kejadian fisik sesuai urutan prioritas.",
       "Unggah foto bukti penanganan sebelum klik Selesai.",
     ],
   };
@@ -1213,7 +1363,7 @@
     },
     petugas: {
       title: "Dashboard Petugas",
-      sub: "Tangani laporan terverifikasi dan dokumentasikan hasil lapangan.",
+      sub: "Tangani kejadian fisik terverifikasi dan dokumentasikan hasil lapangan.",
     },
   };
 
@@ -1228,6 +1378,7 @@
     $("#panelSteps").innerHTML = GUIDE[S.role]
       .map((s) => `<li>${s}</li>`)
       .join("");
+    const fieldTaskCount = S.lists.verified.filter(isFieldTask).length;
     const tabs = SUBS[S.role]
       .map(([id, label, ic]) => {
         let badge = "";
@@ -1235,8 +1386,8 @@
           badge = `<em>${DS.reports.size}</em>`;
         if (id === "pantau" && S.lists.verified.length)
           badge = `<em>${S.lists.verified.length}</em>`;
-        if (id === "tugas" && S.lists.verified.length)
-          badge = `<em>${S.lists.verified.length}</em>`;
+        if (id === "tugas" && fieldTaskCount)
+          badge = `<em>${fieldTaskCount}</em>`;
         return `<button data-action="sub" data-sub="${id}" class="${S.sub[S.role] === id ? "on" : ""}"><i data-lucide="${ic}"></i>${label}${badge}</button>`;
       })
       .join("");
@@ -1313,7 +1464,7 @@
           (l) =>
             `<div class="logline"><time>${clock(l.t)}</time><span class="s">${l.struct}</span><span class="o">${l.op}</span><span>${esc(l.detail)}</span></div>`,
         )
-        .join("") || '<div class="muted">Belum ada operasi.</div>'
+        .join("") || '<span class="muted">Belum ada operasi.</span>'
     );
   }
   const VIEWS = {
@@ -1390,6 +1541,12 @@
     refresh: () => loadWeather(),
     simulate: () => simulate(),
     route: () => findRoute(),
+    selectRoute(el) {
+      S.selectedRoute = el.dataset.mode;
+      drawRouteOnMap();
+      renderPanel();
+      icons();
+    },
     clearRoute() {
       S.route = null;
       layers.route.clearLayers();
@@ -1404,6 +1561,7 @@
     undo: () => undo(),
     seed: () => seedSamples(),
     finish: (el) => finishReport(el.dataset.id),
+    dismissWeather: (el) => dismissWeatherAlert(el.dataset.id),
     rekap() {
       runRekap(false);
       renderAll();
