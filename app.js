@@ -1,8 +1,7 @@
 /* =====================================================================
- * app.js — PantauLangit (Enhanced + Per-Document Firestore & Admin DB)
+ * app.js — PantauLangit (Enhanced)
  * Fitur: Cuaca Real-time Open-Meteo, Routing Jalan Raya OSRM + Dijkstra,
- * Upload Foto Bukti (Warga & Petugas), GPS Lokasi Saya, Broadcast Admin,
- * dan Panel Manajemen Database Firestore.
+ * Upload Foto Bukti (Warga & Petugas), GPS Lokasi Saya, Broadcast Admin.
  * ===================================================================== */
 (() => {
   "use strict";
@@ -125,7 +124,7 @@
     broadcast: "",
     pick: null,
     form: { jenis: JENIS[0], ket: "", foto: "" },
-    donePhotos: {},
+    donePhotos: {}, // id laporan -> foto base64 saat selesai ditangani
     routeForm: { from: "Tandes", to: "Gubeng" },
     route: null,
     base: "Genteng",
@@ -136,8 +135,7 @@
     logs: [],
     sub: { warga: "rute", admin: "antrean", petugas: "tugas" },
     drawerOpen: false,
-    sheetState: "normal",
-    lastDbSync: null,
+    sheetState: "normal", // 'min' | 'normal' | 'tall'
   };
 
   let map,
@@ -204,7 +202,7 @@
   const icons = () => window.lucide && lucide.createIcons();
 
   /* ---------------------------------------------------------------------
-   * KOMPRESI FOTO OTOMATIS
+   * KOMPRESI FOTO OTOMATIS (agar muat disimpan di localStorage / Firestore)
    * ------------------------------------------------------------------- */
   function compressImage(file, maxW = 520, quality = 0.65) {
     return new Promise((resolve, reject) => {
@@ -229,7 +227,7 @@
   }
 
   /* ---------------------------------------------------------------------
-   * ROUTING JALAN RAYA ASLI VIA OSRM
+   * ROUTING JALAN RAYA ASLI VIA OSRM (Mengubah titik Graph -> Jalur Jalan)
    * ------------------------------------------------------------------- */
   async function fetchRoadGeometry(nodeNames) {
     if (!nodeNames || nodeNames.length < 2) return [];
@@ -242,6 +240,7 @@
       );
       const data = await res.json();
       if (data.code === "Ok" && data.routes && data.routes[0]) {
+        // GeoJSON menggunakan [lng, lat], Leaflet butuh [lat, lng]
         return {
           latlngs: data.routes[0].geometry.coordinates.map((c) => [c[1], c[0]]),
           realKm: data.routes[0].distance / 1000,
@@ -271,6 +270,7 @@
   function penalty(name) {
     const w = S.weather[name];
     if (!w) return 0;
+    // Tambah penalti jika ada laporan kejadian terverifikasi di kecamatan tersebut
     const activeReports = S.lists.verified.filter((r) => r.kec === name).length;
     return w.rain * 3 + Math.max(0, w.wind - 25) * 0.15 + activeReports * 4;
   }
@@ -400,7 +400,7 @@
   }
 
   /* ---------------------------------------------------------------------
-   * PETA LEAFLET
+   * PETA LEAFLET (Dengan Batas Zoom Out yang Lega untuk Mobile)
    * ------------------------------------------------------------------- */
   function initMap() {
     map = L.map("map", {
@@ -411,7 +411,7 @@
       maxBounds: [
         [-7.65, 112.4],
         [-6.95, 113.05],
-      ],
+      ], // Lega agar Surabaya Selatan bisa digeser ke atas panel HP
     });
 
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -512,6 +512,7 @@
   async function renderReportLayer() {
     layers.reports.clearLayers();
     if (S.role === "warga") {
+      // Warga bisa melihat titik kejadian berbahaya yang SUDAH diverifikasi admin
       S.lists.verified.forEach((r) => {
         L.marker([r.lat, r.lng], { icon: reportIcon("!", "#B3261E") })
           .bindPopup(reportPopup(r))
@@ -558,6 +559,7 @@
       let bi = 0,
         bd = Infinity;
       rem.forEach((r, i) => {
+        // Prioritaskan laporan DARURAT dengan mengurangi bobot jaraknya
         const d = res.dist.get(r.kec) - (r.urgent ? 10 : 0);
         if (d < bd) {
           bd = d;
@@ -587,7 +589,7 @@
   }
 
   /* ---------------------------------------------------------------------
-   * WARGA: Cari Rute Aman Mengikuti Jalan Raya
+   * WARGA: Cari Rute Aman Mengikuti Jalan Raya (Graph + Dijkstra + OSRM)
    * ------------------------------------------------------------------- */
   async function findRoute() {
     const { from, to } = S.routeForm;
@@ -603,6 +605,7 @@
       fast = DS.graph.pathTo(rf, to);
     const same = JSON.stringify(safe) === JSON.stringify(fast);
 
+    // Ambil geometri jalur jalan raya dari OSRM
     const [safeRoad, fastRoad] = await Promise.all([
       fetchRoadGeometry(safe),
       same ? Promise.resolve(null) : fetchRoadGeometry(fast),
@@ -673,7 +676,7 @@
   }
 
   /* ---------------------------------------------------------------------
-   * LAPORAN WARGA
+   * LAPORAN WARGA (Dengan Foto Asli & GPS)
    * ------------------------------------------------------------------- */
   function useMyGPS() {
     if (!navigator.geolocation) {
@@ -825,7 +828,7 @@
   }
 
   /* ---------------------------------------------------------------------
-   * PENYIMPANAN & OPERASI DATABASE
+   * PENYIMPANAN
    * ------------------------------------------------------------------- */
   const snapshot = () => ({
     queue: DS.reports.toArray(),
@@ -843,41 +846,9 @@
     S.lists.done = d.done || [];
     S.lists.rejected = d.rejected || [];
     S.broadcast = d.broadcast || "";
-    S.lastDbSync = new Date();
   }
-  async function save() {
-    if (!storage) return;
-    await storage.save(snapshot());
-    S.lastDbSync = new Date();
-    if (S.role === "admin" && S.sub.admin === "database") {
-      renderPanel();
-      icons();
-    }
-  }
-  async function reloadDatabase() {
-    if (!storage) return;
-    toast("Menyinkronkan data dari cloud…");
-    const d = await storage.load();
-    hydrate(d);
-    log("Database", "sync", `${storage.name} dimuat ulang`);
-    renderAll();
-    toast("Database berhasil disinkronkan!");
-  }
-  async function clearAllDatabase() {
-    if (
-      !confirm(
-        "Hapus seluruh dokumen laporan di database (Antrean, Terverifikasi, Selesai, Ditolak)?",
-      )
-    )
-      return;
-    DS.reports = new Queue();
-    DS.history = new Stack();
-    S.lists = { verified: [], done: [], rejected: [] };
-    S.broadcast = "";
-    log("Database", "purge", "Seluruh dokumen laporan dibersihkan");
-    await save();
-    renderAll();
-    toast("Seluruh dokumen laporan berhasil dihapus");
+  function save() {
+    storage && storage.save(snapshot());
   }
 
   /* ---------------------------------------------------------------------
@@ -918,7 +889,7 @@
     <div class="head"><b>Cuaca Kota Surabaya</b><span class="tag">${clock(S.updatedAt)}</span></div>
     <div class="big"><b>${fmt(agg.avgTemp)}°C</b><span>rata-rata · hujan Σ ${fmt(agg.rain)} mm · angin ${fmt(agg.avgWind, 0)} km/j</span></div>
     <div class="legend">${LEVELS.map((l) => `<span><i style="background:${l.color}"></i>${l.label}</span>`).join("")}</div>
-    <div class="head"><b>Peringatan Dini Aktif</b><span class="tag">${DS.warnings.size} kecamatan</span></div>
+    <div class="head"><b>Peringatan Dini Aktif</b><span class="tag">LinkedList · ${DS.warnings.size}</span></div>
     <div class="warn-list">
       ${
         warns.length
@@ -936,7 +907,7 @@
     </div>
     <div class="w-actions">
       <button class="btn ghost sm" style="flex:1" data-action="refresh"><i data-lucide="refresh-cw"></i>Segarkan</button>
-      ${S.role === "admin" ? `<button class="btn ghost sm" style="flex:1" data-action="simulate"><i data-lucide="zap"></i>Simulasi Ekstrem</button>` : ""}
+      <button class="btn ghost sm" style="flex:1" data-action="simulate"><i data-lucide="zap"></i>Simulasi Ekstrem</button>
     </div>`;
   }
 
@@ -958,7 +929,7 @@
       <div class="safe"><b>● Rute Aman</b>${fmt(r.sStat.km)} km<br>Hujan Σ ${fmt(r.sStat.rain)} mm<br>Status: ${LEVELS[r.sStat.lv].label}</div>
       <div class="fast"><b>┄ Rute Terpendek</b>${fmt(r.fStat.km)} km<br>Hujan Σ ${fmt(r.fStat.rain)} mm<br>Status: ${LEVELS[r.fStat.lv].label}</div>
     </div>
-    <div class="alert-note good">Jalur telah disesuaikan mengikuti jalan raya sebenarnya dan menghindari titik bahaya terverifikasi.</div>
+    <div class="alert-note good">Jalur telah disesuaikan mengikuti jalan raya sebenarnya (OSRM) dan menghindari titik bahaya terverifikasi.</div>
   </div>`;
   }
 
@@ -968,7 +939,7 @@
     return `
   <div class="sub" data-sub="rute">
     <div class="card">
-      <h3><i data-lucide="route"></i>Cari Rute Aman</h3>
+      <h3><i data-lucide="route"></i>Cari Rute Aman<span class="tag">Graph + OSRM</span></h3>
       <p class="hint">Menghindari titik hujan ekstrem &amp; kejadian bahaya terverifikasi.</p>
       <div class="row2">
         <div><label class="f">Asal</label><select class="sel" id="r-from">${kecOptions(S.routeForm.from)}</select></div>
@@ -984,7 +955,7 @@
 
   <div class="sub" data-sub="lapor">
     <div class="card">
-      <h3><i data-lucide="megaphone"></i>Lapor Cuaca Ekstrem</h3>
+      <h3><i data-lucide="megaphone"></i>Lapor Cuaca Ekstrem<span class="tag">Queue.enqueue</span></h3>
       <button class="btn ghost sm" style="width:100%;margin-bottom:8px" data-action="gps"><i data-lucide="crosshair"></i>Gunakan Lokasi GPS Saya</button>
       <div class="row2">
         <div><label class="f">Latitude</label><input class="in" id="f-lat" readonly placeholder="klik peta / GPS" value="${S.pick ? S.pick.lat.toFixed(6) : ""}"></div>
@@ -1051,38 +1022,15 @@
     const hist = DS.history.toArray().reverse();
     const rep = (r) =>
       `<div class="meta">${esc(r.kec)} · ${r.lat.toFixed(5)}, ${r.lng.toFixed(5)} · ${clock(r.waktu)}</div>`;
-
-    const allDocs = [
-      ...arr.map((r) => ({ ...r, _status: "Antrean", _col: "#7A5E86" })),
-      ...S.lists.verified.map((r) => ({
-        ...r,
-        _status: "Terverifikasi",
-        _col: "#0B5C5E",
-      })),
-      ...S.lists.done.map((r) => ({
-        ...r,
-        _status: "Selesai",
-        _col: "#2e7d32",
-      })),
-      ...S.lists.rejected.map((r) => ({
-        ...r,
-        _status: "Ditolak",
-        _col: "#B3261E",
-      })),
-    ].sort((x, y) => (y.waktu || "").localeCompare(x.waktu || ""));
-
-    const adapterName = storage ? storage.name : "Memuat...";
-    const isCloud = adapterName === "Firestore";
-
     return `
   <div class="sub" data-sub="antrean">
     <div class="card">
-      <h3><i data-lucide="list-ordered"></i>Antrean Verifikasi<span class="tag">${arr.length} laporan</span></h3>
+      <h3><i data-lucide="list-ordered"></i>Antrean Verifikasi<span class="tag">Queue · ${arr.length}</span></h3>
       ${
         front
           ? `
         <div class="rcard front">
-          <div class="top"><span class="num">1</span><b>${esc(front.jenis)}</b><span class="tag" style="margin-left:auto">Berikutnya</span></div>
+          <div class="top"><span class="num">1</span><b>${esc(front.jenis)}</b><span class="tag" style="margin-left:auto">FRONT</span></div>
           <p>${esc(front.ket)}</p>${rep(front)}
           ${front.foto ? `<img src="${front.foto}" class="photo-preview" data-action="viewPhoto" data-src="${front.foto}" />` : '<div class="muted" style="font-size:11px;margin-top:4px">(Tanpa lampiran foto)</div>'}
           <div class="btn-row" style="margin-top:10px">
@@ -1117,7 +1065,7 @@
 
   <div class="sub" data-sub="rekap">
     <div class="card">
-      <h3><i data-lucide="network"></i>Rekap Cuaca Kota<span class="tag">Ringkasan</span></h3>
+      <h3><i data-lucide="network"></i>Rekap Cuaca Kota<span class="tag">Tree + Rekursif</span></h3>
       <div class="kpi-grid">
         <div class="kpi"><small>Rata-rata suhu</small><b>${fmt(a.avgTemp)}<i>°C</i></b></div>
         <div class="kpi"><small>Total hujan</small><b>${fmt(a.rain)}<i>mm</i></b></div>
@@ -1127,14 +1075,14 @@
       <table class="tbl"><thead><tr><th>Wilayah</th><th class="r">Suhu μ</th><th class="r">Hujan Σ</th></tr></thead><tbody>
         ${DS.tree.root.children.map((w) => `<tr><td>${esc(w.name)}</td><td class="r">${fmt(w.agg.avgTemp)}°</td><td class="r">${fmt(w.agg.rain)} mm</td></tr>`).join("")}
       </tbody></table>
-      <button class="btn" style="margin:10px 0" data-action="rekap"><i data-lucide="calculator"></i>Hitung Ulang Rekap</button>
+      <button class="btn" style="margin:10px 0" data-action="rekap"><i data-lucide="calculator"></i>Hitung Ulang Rekursif</button>
       <ul class="tree root">${treeHTML(DS.tree.root)}</ul>
     </div>
   </div>
 
   <div class="sub" data-sub="riwayat">
     <div class="card">
-      <h3><i data-lucide="history"></i>Riwayat Aksi<span class="tag">${hist.length} aksi</span></h3>
+      <h3><i data-lucide="history"></i>Riwayat Aksi<span class="tag">Stack · ${hist.length}</span></h3>
       <button class="btn ghost" style="margin-bottom:10px" data-action="undo" ${hist.length ? "" : "disabled"}><i data-lucide="undo-2"></i>Undo Aksi Terakhir</button>
       ${
         hist.length
@@ -1143,53 +1091,10 @@
               .map(
                 (h, i) => `<div class="mini">
           <span class="badge" style="background:${h.action === "verify" ? "#0B5C5E" : "#B3261E"}">${h.action === "verify" ? "VERIFIKASI" : "TOLAK"}</span>
-          <span class="grow">${esc(h.report.jenis)} — ${esc(h.report.kec)}</span>${i === 0 ? '<span class="tag">Terbaru</span>' : ""}</div>`,
+          <span class="grow">${esc(h.report.jenis)} — ${esc(h.report.kec)}</span>${i === 0 ? '<span class="tag">TOP</span>' : ""}</div>`,
               )
               .join("")
           : '<div class="muted">Belum ada aksi verifikasi.</div>'
-      }
-    </div>
-  </div>
-
-  <div class="sub" data-sub="database">
-    <div class="card">
-      <h3><i data-lucide="hard-drive"></i>Status Cloud Database<span class="tag" style="background:${isCloud ? "rgba(11,92,94,0.16);color:#0B5C5E" : "rgba(235,187,95,0.35);color:#5a4108"}">${esc(adapterName)}</span></h3>
-      <p class="hint">Setiap laporan disimpan sebagai <b>1 dokumen terpisah</b> di koleksi <code>laporan</code> (maks. 1 MB per dokumen) untuk mencegah batas ukuran penuh.</p>
-      <div class="kpi-grid">
-        <div class="kpi"><small>Total Dokumen</small><b>${allDocs.length}<i>dok</i></b></div>
-        <div class="kpi"><small>Antrean (Queue)</small><b>${arr.length}</b></div>
-        <div class="kpi"><small>Terverifikasi</small><b>${S.lists.verified.length}</b></div>
-        <div class="kpi"><small>Selesai / Ditolak</small><b>${S.lists.done.length}<i> / ${S.lists.rejected.length}</i></b></div>
-      </div>
-      <div class="muted" style="font-size:11.5px;margin-bottom:10px">Sinkronisasi terakhir: <b>${S.lastDbSync ? clock(S.lastDbSync) : "—"}</b></div>
-      <div class="btn-row">
-        <button class="btn ghost sm" data-action="dbReload"><i data-lucide="refresh-cw"></i>Muat Ulang</button>
-        <button class="btn bad sm" data-action="dbClear" ${allDocs.length ? "" : "disabled"}><i data-lucide="trash-2"></i>Bersihkan Data</button>
-      </div>
-    </div>
-
-    <div class="card">
-      <h3><i data-lucide="table"></i>Koleksi Dokumen Laporan<span class="tag">${allDocs.length}</span></h3>
-      ${
-        allDocs.length
-          ? allDocs
-              .map(
-                (d) => `
-          <div class="rcard" style="margin-bottom:8px;padding:10px">
-            <div class="top">
-              <span class="badge" style="background:${d._col}">${d._status}</span>
-              <b>${esc(d.jenis)}</b>
-              <span class="tag" style="margin-left:auto">${esc(d.id)}</span>
-            </div>
-            <p style="margin:4px 0;font-size:12.5px">${esc(d.ket)}</p>
-            <div class="meta" style="display:flex;align-items:center;justify-content:space-between">
-              <span>${esc(d.kec)} · Foto: ${d.foto ? "Ada" : "Tidak"}</span>
-              <button style="border:0;background:transparent;color:var(--teal);font-weight:800;font-size:11.5px" data-action="fly" data-lat="${d.lat}" data-lng="${d.lng}">Peta ›</button>
-            </div>
-          </div>`,
-              )
-              .join("")
-          : '<div class="muted">Belum ada dokumen laporan di database.</div>'
       }
     </div>
   </div>`;
@@ -1202,7 +1107,7 @@
     return `
   <div class="sub" data-sub="tugas">
     <div class="card">
-      <h3><i data-lucide="flag"></i>Rute Kunjungan Terdekat</h3>
+      <h3><i data-lucide="flag"></i>Rute Kunjungan Terdekat<span class="tag">Graph</span></h3>
       <label class="f">Pos awal petugas</label>
       <select class="sel" id="p-base">${kecOptions(S.base)}</select>
       <div class="kpi-grid" style="margin:10px 0 0">
@@ -1273,7 +1178,6 @@
       ["antrean", "Antrean", "list-ordered"],
       ["rekap", "Rekap", "network"],
       ["riwayat", "Riwayat", "history"],
-      ["database", "Database", "hard-drive"],
     ],
     petugas: [
       ["tugas", "Tugas Aktif", "clipboard-list"],
@@ -1290,7 +1194,7 @@
     admin: [
       "Periksa foto laporan warga lalu klik Verifikasi / Darurat.",
       "Siarkan peringatan darurat jika kondisi membahayakan.",
-      "Pantau dokumen cloud Firestore di tab Database.",
+      "Gunakan Undo di tab Riwayat jika salah verifikasi.",
     ],
     petugas: [
       "Datangi lokasi sesuai urutan prioritas.",
@@ -1305,7 +1209,7 @@
     },
     admin: {
       title: "Dashboard Admin",
-      sub: "Verifikasi laporan warga, pantau database cloud, dan siarkan peringatan.",
+      sub: "Verifikasi laporan warga, tentukan prioritas darurat, dan siarkan peringatan.",
     },
     petugas: {
       title: "Dashboard Petugas",
@@ -1324,18 +1228,11 @@
     $("#panelSteps").innerHTML = GUIDE[S.role]
       .map((s) => `<li>${s}</li>`)
       .join("");
-    const totalDocs =
-      DS.reports.size +
-      S.lists.verified.length +
-      S.lists.done.length +
-      S.lists.rejected.length;
-
     const tabs = SUBS[S.role]
       .map(([id, label, ic]) => {
         let badge = "";
         if (id === "antrean" && DS.reports.size)
           badge = `<em>${DS.reports.size}</em>`;
-        if (id === "database" && totalDocs) badge = `<em>${totalDocs}</em>`;
         if (id === "pantau" && S.lists.verified.length)
           badge = `<em>${S.lists.verified.length}</em>`;
         if (id === "tugas" && S.lists.verified.length)
@@ -1429,12 +1326,8 @@
   };
 
   function renderDrawer() {
-    const allowed = S.role === "admin";
-    const open = S.drawerOpen && allowed;
-    $("#dsBtn").hidden = !allowed;
-    $("#dsBtn").classList.toggle("on", open);
-    $("#drawer").classList.toggle("open", open);
-    if (!open) return;
+    $("#drawer").classList.toggle("open", S.drawerOpen);
+    if (!S.drawerOpen) return;
     $("#dsTabs").innerHTML = TABS.map(
       ([id, label, cnt]) =>
         `<button data-action="tab" data-tab="${id}" class="${S.tab === id ? "on" : ""}">${label}<em>${cnt()}</em></button>`,
@@ -1459,7 +1352,6 @@
   const ACTIONS = {
     role(el) {
       S.role = el.dataset.role;
-      if (S.role !== "admin") S.drawerOpen = false;
       localStorage.setItem("pantaulangit:role", S.role);
       layers.route.clearLayers();
       layers.pick.clearLayers();
@@ -1512,12 +1404,10 @@
     undo: () => undo(),
     seed: () => seedSamples(),
     finish: (el) => finishReport(el.dataset.id),
-    dbReload: () => reloadDatabase(),
-    dbClear: () => clearAllDatabase(),
     rekap() {
       runRekap(false);
       renderAll();
-      toast("Rekap cuaca dihitung ulang");
+      toast("Rekap rekursif dihitung ulang");
     },
     fly(el) {
       map.flyTo([+el.dataset.lat, +el.dataset.lng], 15, { duration: 0.8 });
@@ -1527,8 +1417,8 @@
       renderDrawer();
     },
     drawer() {
-      if (S.role !== "admin") return;
       S.drawerOpen = !S.drawerOpen;
+      $("#dsBtn").classList.toggle("on", S.drawerOpen);
       renderDrawer();
       icons();
     },
