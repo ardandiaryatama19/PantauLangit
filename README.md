@@ -96,7 +96,7 @@ Seluruh struktur data pada aplikasi ini diimplementasikan secara mandiri (*from 
 - **Fungsi Utama:** Mendukung fitur **Undo (Batalkan Aksi Terakhir)**. Setiap kali Admin memverifikasi atau menolak laporan, aksi tersebut di-*push* ke puncak Stack (`O(1)`). Jika terjadi kesalahan keputusan, Admin dapat menekan tombol *Undo* untuk melakukan *pop* data teratas dan mengembalikan laporan tersebut ke posisi terdepan antrean.
 
 > 📸 **Dokumentasi Penerapan Stack:**
-> *(Tempelkan screenshot panel Riwayat Keputusan Admin / Lab Struktur Data Stack di bawah ini)*
+> *(screenshot panel Riwayat Keputusan Admin / Lab Struktur Data Stack di bawah ini)*
 > <img width="1917" height="966" alt="Screenshot 2026-12-07 235217" src="https://github.com/user-attachments/assets/166d9180-97eb-45ee-9405-733328f344b1" />
 
 
@@ -107,7 +107,7 @@ Seluruh struktur data pada aplikasi ini diimplementasikan secara mandiri (*from 
 - **Fungsi Utama:** Menjamin keadilan dan ketertiban pemrosesan data (`O(1)` untuk *enqueue* dan *dequeue*). Laporan yang lebih dulu dikirim oleh warga akan masuk ke antrean paling depan untuk diperiksa Admin terlebih dahulu sebelum laporan yang baru masuk belakangan.
 
 > 📸 **Dokumentasi Penerapan Queue:**
-> *(Tempelkan screenshot panel Antrean Verifikasi Laporan Warga pada menu Admin di bawah ini)*
+> *(screenshot panel Antrean Verifikasi Laporan Warga pada menu Admin di bawah ini)*
 > <img width="1917" height="966" alt="Screenshot 2026-12-07 235028" src="https://github.com/user-attachments/assets/c53e3f78-21b2-4a45-9ce5-cce7f466270e" />
 
 
@@ -118,7 +118,7 @@ Seluruh struktur data pada aplikasi ini diimplementasikan secara mandiri (*from 
 - **Fungsi Utama:** Ketika disimulasikan terjadi cuaca ekstrem pada beberapa kecamatan, setiap simpul (*node*) kecamatan akan disisipkan ke dalam *Singly Linked List* secara terurut (**mengurutkan intensitas curah hujan dari nilai terkecil hingga tertinggi**) melalui penelusuran pointer `next`.
 
 > 📸 **Dokumentasi Penerapan Singly Linked List:**
-> *(Tempelkan screenshot simulasi cuaca ekstrem dan urutan curah hujan pada Singly Linked List di bawah ini)*
+> *(screenshot simulasi cuaca ekstrem dan urutan curah hujan pada Singly Linked List di bawah ini)*
 > <img width="1917" height="972" alt="Screenshot 2026-12-07 234921" src="https://github.com/user-attachments/assets/80244281-c24e-4e40-ba87-de3b70d9d520" />
 
 
@@ -129,7 +129,7 @@ Seluruh struktur data pada aplikasi ini diimplementasikan secara mandiri (*from 
 - **Fungsi Utama:** Mengambil data cuaca *real-time* melalui API publik **[Open-Meteo](https://open-meteo.com/)**, lalu fungsi rekursif menelusuri struktur wilayah secara hierarkis dari tingkat dasar (**Kecamatan**), menggabungkan serta menghitung rata-rata/akumulasinya ke tingkat **Wilayah Surabaya**, hingga menghasilkan rekapitulasi akhir tingkat **Kota Surabaya**.
 
 > 📸 **Dokumentasi Penerapan Rekursif:**
-> *(Tempelkan screenshot hasil Rekap Cuaca Kota pada menu Admin di bawah ini)*
+> *(screenshot hasil Rekap Cuaca Kota pada menu Admin di bawah ini)*
 > <img width="1917" height="965" alt="Screenshot 2026-12-07 235933" src="https://github.com/user-attachments/assets/61dec6a1-e869-42c5-abc6-04edbef1b1d3" />
 
 
@@ -140,7 +140,7 @@ Seluruh struktur data pada aplikasi ini diimplementasikan secara mandiri (*from 
 - **Fungsi Utama:** Menjadi kerangka struktural bagi penelusuran *Post-Order Traversal* dalam mengelompokkan data cuaca dari masing-masing kecamatan ke induk wilayahnya masing-masing secara terorganisir.
 
 > 📸 **Dokumentasi Penerapan Tree:**
-> *(Tempelkan screenshot visualisasi hierarki Tree Kota → Wilayah → Kecamatan di bawah ini)*
+> *(screenshot visualisasi hierarki Tree Kota → Wilayah → Kecamatan di bawah ini)*
 > <img width="1917" height="972" alt="Screenshot 2026-12-07 235518" src="https://github.com/user-attachments/assets/8bcd1ce4-632e-462b-9d0f-cf43726766e1" />
 
 
@@ -175,7 +175,7 @@ Untuk mendukung sinkronisasi data lintas perangkat dan multi-pengguna secara *re
 - **Mekanisme *Fallback* Otomatis (`localStorage`):** Apabila perangkat pengguna sedang luring (*offline*) atau akses Firebase tidak tersedia, sistem secara otomatis mengalihkan penyimpanan ke `localStorage` peramban agar aplikasi tetap berjalan normal tanpa gangguan.
 
 > 📸 **Dokumentasi Penerapan Cloud Database:**
-> *(Tempelkan screenshot tab Manajemen Cloud Database pada menu Admin / Firebase Console di bawah ini)*
+> *(screenshot tab Manajemen Cloud Database pada menu Admin / Firebase Console di bawah ini)*
 > <img width="1919" height="970" alt="Screenshot 2026-12-08 132246" src="https://github.com/user-attachments/assets/4120d9d6-fcba-49f6-af9b-b36d65a919cc" />
 
 
