@@ -97,7 +97,8 @@ Seluruh struktur data pada aplikasi ini diimplementasikan secara mandiri (*from 
 
 > 📸 **Dokumentasi Penerapan Stack:**
 > *(Tempelkan screenshot panel Riwayat Keputusan Admin / Lab Struktur Data Stack di bawah ini)*
-> ![Dokumentasi Stack](docs/screenshot-stack.png)
+> <img width="1917" height="966" alt="Screenshot 2026-12-07 235217" src="https://github.com/user-attachments/assets/166d9180-97eb-45ee-9405-733328f344b1" />
+
 
 ---
 
@@ -107,7 +108,8 @@ Seluruh struktur data pada aplikasi ini diimplementasikan secara mandiri (*from 
 
 > 📸 **Dokumentasi Penerapan Queue:**
 > *(Tempelkan screenshot panel Antrean Verifikasi Laporan Warga pada menu Admin di bawah ini)*
-> ![Dokumentasi Queue](docs/screenshot-queue.png)
+> <img width="1917" height="966" alt="Screenshot 2026-12-07 235028" src="https://github.com/user-attachments/assets/c53e3f78-21b2-4a45-9ce5-cce7f466270e" />
+
 
 ---
 
@@ -117,7 +119,8 @@ Seluruh struktur data pada aplikasi ini diimplementasikan secara mandiri (*from 
 
 > 📸 **Dokumentasi Penerapan Singly Linked List:**
 > *(Tempelkan screenshot simulasi cuaca ekstrem dan urutan curah hujan pada Singly Linked List di bawah ini)*
-> ![Dokumentasi Singly Linked List](docs/screenshot-linkedlist.png)
+> <img width="1917" height="972" alt="Screenshot 2026-12-07 234921" src="https://github.com/user-attachments/assets/80244281-c24e-4e40-ba87-de3b70d9d520" />
+
 
 ---
 
@@ -127,7 +130,8 @@ Seluruh struktur data pada aplikasi ini diimplementasikan secara mandiri (*from 
 
 > 📸 **Dokumentasi Penerapan Rekursif:**
 > *(Tempelkan screenshot hasil Rekap Cuaca Kota pada menu Admin di bawah ini)*
-> ![Dokumentasi Rekursif](docs/screenshot-rekursif.png)
+> <img width="1917" height="965" alt="Screenshot 2026-12-07 235933" src="https://github.com/user-attachments/assets/61dec6a1-e869-42c5-abc6-04edbef1b1d3" />
+
 
 ---
 
@@ -137,7 +141,8 @@ Seluruh struktur data pada aplikasi ini diimplementasikan secara mandiri (*from 
 
 > 📸 **Dokumentasi Penerapan Tree:**
 > *(Tempelkan screenshot visualisasi hierarki Tree Kota → Wilayah → Kecamatan di bawah ini)*
-> ![Dokumentasi Tree](docs/screenshot-tree.png)
+> <img width="1917" height="972" alt="Screenshot 2026-12-07 235518" src="https://github.com/user-attachments/assets/8bcd1ce4-632e-462b-9d0f-cf43726766e1" />
+
 
 ---
 
@@ -149,11 +154,14 @@ Seluruh struktur data pada aplikasi ini diimplementasikan secara mandiri (*from 
 
 > 📸 **Dokumentasi Penerapan Graph (3 Contoh Rute):**
 > - **Contoh 1 — Rute Aman Warga (Menghindari Zona Berisiko):**
->   ![Rute Aman Warga](docs/screenshot-graph-rute-aman.png)
+>   <img width="1917" height="971" alt="Screenshot 2026-12-08 001549" src="https://github.com/user-attachments/assets/953c4798-c847-4cea-99b4-c9ffa6fefed9" />
+
 > - **Contoh 2 — Rute Tercepat Warga (Berisiko Melewati Zona Rawan):**
->   ![Rute Tercepat Warga](docs/screenshot-graph-rute-cepat.png)
+>   <img width="1917" height="972" alt="Screenshot 2026-12-08 001751" src="https://github.com/user-attachments/assets/480ed9ea-5f02-49dc-9858-ca66de644dba" />
+
 > - **Contoh 3 — Rute Kantor Petugas Menuju Zona Rawan:**
->   ![Rute Petugas Lapangan](docs/screenshot-graph-rute-petugas.png)
+>   <img width="1917" height="971" alt="Screenshot 2026-12-08 001935" src="https://github.com/user-attachments/assets/142c1538-5d93-45b5-8372-7b2d356420d0" />
+
 
 ---
 
@@ -168,7 +176,8 @@ Untuk mendukung sinkronisasi data lintas perangkat dan multi-pengguna secara *re
 
 > 📸 **Dokumentasi Penerapan Cloud Database:**
 > *(Tempelkan screenshot tab Manajemen Cloud Database pada menu Admin / Firebase Console di bawah ini)*
-> ![Dokumentasi Database](docs/screenshot-database.png)
+> <img width="1919" height="970" alt="Screenshot 2026-12-08 132246" src="https://github.com/user-attachments/assets/4120d9d6-fcba-49f6-af9b-b36d65a919cc" />
+
 
 ---
 
